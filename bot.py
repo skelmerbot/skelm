@@ -5,8 +5,10 @@ import sqlite3
 import os
 import time
 import random
+import threading
 from datetime import timedelta
 from collections import defaultdict, deque
+from flask import Flask
 
 # =========================
 # SKELM CONFIGURATION
@@ -19,6 +21,7 @@ AUTO_ROLE_ID = 1583478536478527691
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 IMAGE_FOLDER = os.path.join(BASE_DIR, "images")
+DATABASE_PATH = os.path.join(BASE_DIR, "skelm.db")
 
 intents = discord.Intents.default()
 intents.message_content = True
@@ -37,7 +40,7 @@ spam_tracker = defaultdict(deque)
 # DATABASE
 # =========================
 
-db = sqlite3.connect(os.path.join(BASE_DIR, "skelm.db"))
+db = sqlite3.connect(DATABASE_PATH, timeout=30)
 cursor = db.cursor()
 
 cursor.execute("""
@@ -79,9 +82,9 @@ def get_setting(guild_id, name):
 
 def set_setting(guild_id, name, value):
     cursor.execute("""
-    INSERT OR REPLACE INTO settings
-    (guild_id, name, value)
-    VALUES (?, ?, ?)
+        INSERT OR REPLACE INTO settings
+        (guild_id, name, value)
+        VALUES (?, ?, ?)
     """, (guild_id, name, str(value)))
     db.commit()
 
@@ -101,14 +104,16 @@ def is_blacklisted(user_id):
 async def send_log(guild, message):
     channel_id = get_setting(guild.id, "logs")
 
-    if channel_id:
-        channel = guild.get_channel(int(channel_id))
+    if not channel_id:
+        return
 
-        if channel:
-            try:
-                await channel.send(message)
-            except discord.HTTPException:
-                pass
+    channel = guild.get_channel(int(channel_id))
+
+    if channel:
+        try:
+            await channel.send(message)
+        except discord.HTTPException:
+            pass
 
 
 # =========================
@@ -117,9 +122,11 @@ async def send_log(guild, message):
 
 @bot.event
 async def on_ready():
-    print(f"Skelm is online: {bot.user}")
+    print("=========================")
+    print(f"SKELM is online: {bot.user}")
     print(f"Prefix: {PREFIX}")
     print(f"Servers: {len(bot.guilds)}")
+    print("=========================")
 
 
 @bot.event
@@ -133,15 +140,20 @@ async def on_message(message):
 
     if message.guild:
 
-        # Anti-invite
+        # ANTI-INVITE
+
         anti_invite = get_setting(
-            message.guild.id, "antiinvite"
+            message.guild.id,
+            "antiinvite"
         )
 
         if anti_invite == "on":
             content = message.content.lower()
 
-            if "discord.gg/" in content or "discord.com/invite/" in content:
+            if (
+                "discord.gg/" in content
+                or "discord.com/invite/" in content
+            ):
                 if not message.author.guild_permissions.manage_messages:
                     try:
                         await message.delete()
@@ -151,9 +163,11 @@ async def on_message(message):
                         )
                     except discord.HTTPException:
                         pass
+
                     return
 
-        # Anti-spam
+        # ANTI-SPAM
+
         now = time.time()
         key = (message.guild.id, message.author.id)
 
@@ -166,14 +180,17 @@ async def on_message(message):
         if len(tracker) >= 6:
             try:
                 await message.delete()
+
                 await message.author.timeout(
                     timedelta(seconds=30),
-                    reason="Skelm anti-spam"
+                    reason="SKELM anti-spam"
                 )
+
                 await send_log(
                     message.guild,
                     f"{message.author} was timed out for spamming."
                 )
+
             except discord.HTTPException:
                 pass
 
@@ -185,7 +202,8 @@ async def on_message(message):
 
 @bot.event
 async def on_message_delete(message):
-    if message.guild and not message.author.bot:
+
+    if message.guild and message.author and not message.author.bot:
         await send_log(
             message.guild,
             f"A message by {message.author} was deleted in {message.channel.mention}."
@@ -194,36 +212,48 @@ async def on_message_delete(message):
 
 @bot.event
 async def on_message_edit(before, after):
-    if before.guild and not before.author.bot:
-        if before.content != after.content:
-            await send_log(
-                before.guild,
-                f"A message by {before.author} was edited in {before.channel.mention}."
-            )
+
+    if (
+        before.guild
+        and not before.author.bot
+        and before.content != after.content
+    ):
+        await send_log(
+            before.guild,
+            f"A message by {before.author} was edited in {before.channel.mention}."
+        )
 
 
 @bot.event
 async def on_member_join(member):
 
-    # Automatic role
+    # AUTOMATIC ROLE
+
     role = member.guild.get_role(AUTO_ROLE_ID)
 
     if role:
         try:
-            await member.add_roles(role, reason="Automatic member role")
-        except discord.HTTPException:
-            print(f"Could not assign automatic role to {member}.")
+            await member.add_roles(
+                role,
+                reason="SKELM automatic member role"
+            )
+        except discord.HTTPException as error:
+            print(f"Could not assign role to {member}: {error}")
 
-    # Welcome message
+    # WELCOME MESSAGE
+
     channel_id = get_setting(member.guild.id, "welcome")
 
     if channel_id:
         channel = member.guild.get_channel(int(channel_id))
 
         if channel:
-            await channel.send(
-                f"Welcome {member.mention} to **{member.guild.name}**!"
-            )
+            try:
+                await channel.send(
+                    f"Welcome {member.mention} to **{member.guild.name}**!"
+                )
+            except discord.HTTPException:
+                pass
 
     await send_log(
         member.guild,
@@ -245,9 +275,12 @@ async def on_member_remove(member):
         channel = member.guild.get_channel(int(channel_id))
 
         if channel:
-            await channel.send(
-                f"**{member}** left the server."
-            )
+            try:
+                await channel.send(
+                    f"**{member}** left the server."
+                )
+            except discord.HTTPException:
+                pass
 
 
 @bot.event
@@ -268,6 +301,7 @@ async def ping(ctx):
 
 @bot.command()
 async def avatar(ctx, member: discord.Member = None):
+
     member = member or ctx.author
 
     embed = discord.Embed(
@@ -276,11 +310,13 @@ async def avatar(ctx, member: discord.Member = None):
     )
 
     embed.set_image(url=member.display_avatar.url)
+
     await ctx.send(embed=embed)
 
 
 @bot.command()
 async def userinfo(ctx, member: discord.Member = None):
+
     member = member or ctx.author
 
     embed = discord.Embed(
@@ -288,8 +324,15 @@ async def userinfo(ctx, member: discord.Member = None):
         color=discord.Color.blurple()
     )
 
-    embed.add_field(name="Username", value=str(member))
-    embed.add_field(name="ID", value=member.id)
+    embed.add_field(
+        name="Username",
+        value=str(member)
+    )
+
+    embed.add_field(
+        name="ID",
+        value=member.id
+    )
 
     embed.add_field(
         name="Account Created",
@@ -297,13 +340,15 @@ async def userinfo(ctx, member: discord.Member = None):
         inline=False
     )
 
-    embed.add_field(
-        name="Joined Server",
-        value=discord.utils.format_dt(member.joined_at, style="D"),
-        inline=False
-    )
+    if member.joined_at:
+        embed.add_field(
+            name="Joined Server",
+            value=discord.utils.format_dt(member.joined_at, style="D"),
+            inline=False
+        )
 
     embed.set_thumbnail(url=member.display_avatar.url)
+
     await ctx.send(embed=embed)
 
 
@@ -318,10 +363,25 @@ async def serverinfo(ctx):
         color=discord.Color.blurple()
     )
 
-    embed.add_field(name="Server ID", value=guild.id)
-    embed.add_field(name="Members", value=guild.member_count)
-    embed.add_field(name="Owner", value=str(guild.owner))
-    embed.add_field(name="Channels", value=len(guild.channels))
+    embed.add_field(
+        name="Server ID",
+        value=guild.id
+    )
+
+    embed.add_field(
+        name="Members",
+        value=guild.member_count
+    )
+
+    embed.add_field(
+        name="Owner",
+        value=str(guild.owner)
+    )
+
+    embed.add_field(
+        name="Channels",
+        value=len(guild.channels)
+    )
 
     if guild.icon:
         embed.set_thumbnail(url=guild.icon.url)
@@ -340,8 +400,8 @@ async def skelm(ctx):
         return await ctx.send("The images folder was not found.")
 
     photos = [
-        f for f in os.listdir(IMAGE_FOLDER)
-        if f.lower().endswith(
+        file for file in os.listdir(IMAGE_FOLDER)
+        if file.lower().endswith(
             (".png", ".jpg", ".jpeg", ".gif", ".webp")
         )
     ]
@@ -352,7 +412,10 @@ async def skelm(ctx):
     photo = random.choice(photos)
     photo_path = os.path.join(IMAGE_FOLDER, photo)
 
-    await ctx.send(file=discord.File(photo_path))
+    try:
+        await ctx.send(file=discord.File(photo_path))
+    except discord.HTTPException:
+        await ctx.send("Could not send this image.")
 
 
 # =========================
@@ -362,62 +425,117 @@ async def skelm(ctx):
 @bot.command()
 @commands.has_permissions(kick_members=True)
 @commands.bot_has_permissions(kick_members=True)
-async def kick(ctx, member: discord.Member, *, reason="No reason provided"):
+async def kick(
+    ctx,
+    member: discord.Member,
+    *,
+    reason="No reason provided"
+):
+
     await member.kick(reason=reason)
-    await ctx.send(f"{member} has been kicked. Reason: {reason}")
-    await send_log(ctx.guild, f"{member} was kicked by {ctx.author}: {reason}")
+
+    await ctx.send(
+        f"{member} has been kicked. Reason: {reason}"
+    )
+
+    await send_log(
+        ctx.guild,
+        f"{member} was kicked by {ctx.author}: {reason}"
+    )
 
 
 @bot.command()
 @commands.has_permissions(ban_members=True)
 @commands.bot_has_permissions(ban_members=True)
-async def ban(ctx, member: discord.Member, *, reason="No reason provided"):
+async def ban(
+    ctx,
+    member: discord.Member,
+    *,
+    reason="No reason provided"
+):
+
     await member.ban(reason=reason)
-    await ctx.send(f"{member} has been banned. Reason: {reason}")
-    await send_log(ctx.guild, f"{member} was banned by {ctx.author}: {reason}")
+
+    await ctx.send(
+        f"{member} has been banned. Reason: {reason}"
+    )
+
+    await send_log(
+        ctx.guild,
+        f"{member} was banned by {ctx.author}: {reason}"
+    )
 
 
 @bot.command()
 @commands.has_permissions(ban_members=True)
 @commands.bot_has_permissions(ban_members=True)
 async def unban(ctx, user_id: int):
+
     user = await bot.fetch_user(user_id)
+
     await ctx.guild.unban(user)
-    await ctx.send(f"{user} has been unbanned.")
+
+    await ctx.send(
+        f"{user} has been unbanned."
+    )
 
 
 @bot.command()
 @commands.has_permissions(moderate_members=True)
 @commands.bot_has_permissions(moderate_members=True)
-async def timeout(ctx, member: discord.Member, minutes: int, *, reason="No reason provided"):
+async def timeout(
+    ctx,
+    member: discord.Member,
+    minutes: int,
+    *,
+    reason="No reason provided"
+):
 
     if minutes < 1 or minutes > 40320:
-        return await ctx.send("Duration must be between 1 and 40320 minutes.")
+        return await ctx.send(
+            "Duration must be between 1 and 40320 minutes."
+        )
 
     await member.timeout(
         timedelta(minutes=minutes),
         reason=reason
     )
 
-    await ctx.send(f"{member} was timed out for {minutes} minutes.")
+    await ctx.send(
+        f"{member} was timed out for {minutes} minutes."
+    )
+
+    await send_log(
+        ctx.guild,
+        f"{member} was timed out by {ctx.author} for {minutes} minutes. Reason: {reason}"
+    )
 
 
 @bot.command()
 @commands.has_permissions(moderate_members=True)
 @commands.bot_has_permissions(moderate_members=True)
 async def untimeout(ctx, member: discord.Member):
+
     await member.timeout(None)
-    await ctx.send(f"Timeout removed for {member}.")
+
+    await ctx.send(
+        f"Timeout removed for {member}."
+    )
 
 
 @bot.command()
 @commands.has_permissions(moderate_members=True)
-async def warn(ctx, member: discord.Member, *, reason="No reason provided"):
+async def warn(
+    ctx,
+    member: discord.Member,
+    *,
+    reason="No reason provided"
+):
 
     cursor.execute("""
-    INSERT INTO warnings
-    (guild_id, user_id, moderator_id, reason)
-    VALUES (?, ?, ?, ?)
+        INSERT INTO warnings
+        (guild_id, user_id, moderator_id, reason)
+        VALUES (?, ?, ?, ?)
     """, (
         ctx.guild.id,
         member.id,
@@ -427,7 +545,14 @@ async def warn(ctx, member: discord.Member, *, reason="No reason provided"):
 
     db.commit()
 
-    await ctx.send(f"{member.mention} has been warned. Reason: {reason}")
+    await ctx.send(
+        f"{member.mention} has been warned. Reason: {reason}"
+    )
+
+    await send_log(
+        ctx.guild,
+        f"{member} was warned by {ctx.author}: {reason}"
+    )
 
 
 @bot.command()
@@ -435,8 +560,9 @@ async def warn(ctx, member: discord.Member, *, reason="No reason provided"):
 async def warnings(ctx, member: discord.Member):
 
     cursor.execute("""
-    SELECT reason, moderator_id FROM warnings
-    WHERE guild_id=? AND user_id=?
+        SELECT reason, moderator_id
+        FROM warnings
+        WHERE guild_id=? AND user_id=?
     """, (ctx.guild.id, member.id))
 
     results = cursor.fetchall()
@@ -449,12 +575,15 @@ async def warnings(ctx, member: discord.Member):
     if not results:
         embed.description = "No warnings."
     else:
-        for i, (reason, moderator) in enumerate(results, 1):
+        for i, (reason, moderator) in enumerate(results[:25], 1):
             embed.add_field(
                 name=f"Warning {i}",
                 value=f"Reason: {reason}\nModerator ID: {moderator}",
                 inline=False
             )
+
+        if len(results) > 25:
+            embed.set_footer(text="Only the first 25 warnings are displayed.")
 
     await ctx.send(embed=embed)
 
@@ -465,12 +594,16 @@ async def warnings(ctx, member: discord.Member):
 async def purge(ctx, amount: int):
 
     if amount < 1 or amount > 100:
-        return await ctx.send("Choose an amount between 1 and 100.")
+        return await ctx.send(
+            "Choose an amount between 1 and 100."
+        )
 
-    deleted = await ctx.channel.purge(limit=amount + 1)
+    deleted = await ctx.channel.purge(
+        limit=amount + 1
+    )
 
     await ctx.send(
-        f"{len(deleted) - 1} messages deleted.",
+        f"{max(0, len(deleted) - 1)} messages deleted.",
         delete_after=5
     )
 
@@ -480,16 +613,29 @@ async def purge(ctx, amount: int):
 async def slowmode(ctx, seconds: int):
 
     if seconds < 0 or seconds > 21600:
-        return await ctx.send("Choose between 0 and 21600 seconds.")
+        return await ctx.send(
+            "Choose between 0 and 21600 seconds."
+        )
 
-    await ctx.channel.edit(slowmode_delay=seconds)
-    await ctx.send(f"Slowmode set to {seconds} seconds.")
+    await ctx.channel.edit(
+        slowmode_delay=seconds
+    )
+
+    await ctx.send(
+        f"Slowmode set to {seconds} seconds."
+    )
+
 
 @bot.command(name="say")
 @commands.has_permissions(administrator=True)
 async def say(ctx, *, message: str):
+
     await ctx.send(message)
-    await ctx.message.delete()
+
+    try:
+        await ctx.message.delete()
+    except discord.HTTPException:
+        pass
 
 
 # =========================
@@ -500,7 +646,10 @@ async def say(ctx, *, message: str):
 @commands.has_permissions(manage_channels=True)
 async def lock(ctx):
 
-    overwrite = ctx.channel.overwrites_for(ctx.guild.default_role)
+    overwrite = ctx.channel.overwrites_for(
+        ctx.guild.default_role
+    )
+
     overwrite.send_messages = False
 
     await ctx.channel.set_permissions(
@@ -515,7 +664,10 @@ async def lock(ctx):
 @commands.has_permissions(manage_channels=True)
 async def unlock(ctx):
 
-    overwrite = ctx.channel.overwrites_for(ctx.guild.default_role)
+    overwrite = ctx.channel.overwrites_for(
+        ctx.guild.default_role
+    )
+
     overwrite.send_messages = None
 
     await ctx.channel.set_permissions(
@@ -533,28 +685,50 @@ async def unlock(ctx):
 @bot.command()
 @commands.has_permissions(manage_roles=True)
 @commands.bot_has_permissions(manage_roles=True)
-async def addrole(ctx, member: discord.Member, role: discord.Role):
+async def addrole(
+    ctx,
+    member: discord.Member,
+    role: discord.Role
+):
 
     await member.add_roles(role)
-    await ctx.send(f"Added {role.mention} to {member.mention}.")
+
+    await ctx.send(
+        f"Added {role.mention} to {member.mention}."
+    )
 
 
 @bot.command()
 @commands.has_permissions(manage_roles=True)
 @commands.bot_has_permissions(manage_roles=True)
-async def removerole(ctx, member: discord.Member, role: discord.Role):
+async def removerole(
+    ctx,
+    member: discord.Member,
+    role: discord.Role
+):
 
     await member.remove_roles(role)
-    await ctx.send(f"Removed {role.mention} from {member.mention}.")
+
+    await ctx.send(
+        f"Removed {role.mention} from {member.mention}."
+    )
 
 
 @bot.command()
 @commands.has_permissions(manage_nicknames=True)
 @commands.bot_has_permissions(manage_nicknames=True)
-async def nick(ctx, member: discord.Member, *, nickname):
+async def nick(
+    ctx,
+    member: discord.Member,
+    *,
+    nickname
+):
 
     await member.edit(nick=nickname)
-    await ctx.send(f"Nickname changed for {member.mention}.")
+
+    await ctx.send(
+        f"Nickname changed for {member.mention}."
+    )
 
 
 # =========================
@@ -573,7 +747,10 @@ async def poll(ctx, *, content):
         )
 
     question = parts[0].strip()
-    options = parts[1:]
+    options = [option.strip() for option in parts[1:]]
+
+    if any(not option for option in options):
+        return await ctx.send("Poll options cannot be empty.")
 
     numbers = [
         "1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣",
@@ -581,7 +758,7 @@ async def poll(ctx, *, content):
     ]
 
     description = "\n".join(
-        f"{numbers[i]} {option.strip()}"
+        f"{numbers[i]} {option}"
         for i, option in enumerate(options)
     )
 
@@ -591,7 +768,9 @@ async def poll(ctx, *, content):
         color=discord.Color.blurple()
     )
 
-    embed.set_footer(text=f"Poll by {ctx.author}")
+    embed.set_footer(
+        text=f"Poll by {ctx.author}"
+    )
 
     msg = await ctx.send(embed=embed)
 
@@ -607,24 +786,45 @@ async def poll(ctx, *, content):
 @commands.has_permissions(administrator=True)
 async def logs(ctx, channel: discord.TextChannel):
 
-    set_setting(ctx.guild.id, "logs", channel.id)
-    await ctx.send(f"Logs channel set to {channel.mention}.")
+    set_setting(
+        ctx.guild.id,
+        "logs",
+        channel.id
+    )
+
+    await ctx.send(
+        f"Logs channel set to {channel.mention}."
+    )
 
 
 @bot.command()
 @commands.has_permissions(administrator=True)
 async def welcome(ctx, channel: discord.TextChannel):
 
-    set_setting(ctx.guild.id, "welcome", channel.id)
-    await ctx.send(f"Welcome channel set to {channel.mention}.")
+    set_setting(
+        ctx.guild.id,
+        "welcome",
+        channel.id
+    )
+
+    await ctx.send(
+        f"Welcome channel set to {channel.mention}."
+    )
 
 
 @bot.command()
 @commands.has_permissions(administrator=True)
 async def leave(ctx, channel: discord.TextChannel):
 
-    set_setting(ctx.guild.id, "leave", channel.id)
-    await ctx.send(f"Leave channel set to {channel.mention}.")
+    set_setting(
+        ctx.guild.id,
+        "leave",
+        channel.id
+    )
+
+    await ctx.send(
+        f"Leave channel set to {channel.mention}."
+    )
 
 
 @bot.command()
@@ -634,10 +834,19 @@ async def antiinvite(ctx, state: str):
     state = state.lower()
 
     if state not in ["on", "off"]:
-        return await ctx.send("Usage: +antiinvite on/off")
+        return await ctx.send(
+            "Usage: +antiinvite on/off"
+        )
 
-    set_setting(ctx.guild.id, "antiinvite", state)
-    await ctx.send(f"Anti-invite: {state}")
+    set_setting(
+        ctx.guild.id,
+        "antiinvite",
+        state
+    )
+
+    await ctx.send(
+        f"Anti-invite: {state}"
+    )
 
 
 # =========================
@@ -647,7 +856,10 @@ async def antiinvite(ctx, state: str):
 @bot.group(invoke_without_command=True)
 @commands.is_owner()
 async def bl(ctx):
-    await ctx.send("Usage: +bl add/remove/list")
+
+    await ctx.send(
+        "Usage: +bl add/remove/list"
+    )
 
 
 @bl.command(name="add")
@@ -658,9 +870,12 @@ async def bl_add(ctx, user_id: int):
         "INSERT OR IGNORE INTO blacklist (user_id) VALUES (?)",
         (user_id,)
     )
+
     db.commit()
 
-    await ctx.send(f"User `{user_id}` added to Skelm's global blacklist.")
+    await ctx.send(
+        f"User `{user_id}` added to SKELM's global blacklist."
+    )
 
 
 @bl.command(name="remove")
@@ -671,24 +886,34 @@ async def bl_remove(ctx, user_id: int):
         "DELETE FROM blacklist WHERE user_id=?",
         (user_id,)
     )
+
     db.commit()
 
-    await ctx.send(f"User `{user_id}` removed from the blacklist.")
+    await ctx.send(
+        f"User `{user_id}` removed from the blacklist."
+    )
 
 
 @bl.command(name="list")
 @commands.is_owner()
 async def bl_list(ctx):
 
-    cursor.execute("SELECT user_id FROM blacklist")
+    cursor.execute(
+        "SELECT user_id FROM blacklist"
+    )
+
     users = cursor.fetchall()
 
     if not users:
         return await ctx.send("Blacklist is empty.")
 
-    result = "\n".join(str(user[0]) for user in users)
+    result = "\n".join(
+        str(user[0]) for user in users
+    )
 
-    await ctx.send(f"```{result[:1900]}```")
+    await ctx.send(
+        f"```{result[:1900]}```"
+    )
 
 
 # =========================
@@ -699,22 +924,27 @@ async def bl_list(ctx):
 async def help(ctx):
 
     embed = discord.Embed(
-        title="Skelm Commands",
+        title="SKELM Commands",
         description="Prefix: `+`",
         color=discord.Color.blurple()
     )
 
     embed.add_field(
         name="Everyone",
-        value="`+ping` `+avatar` `+userinfo` `+serverinfo` `+skelm`",
+        value=(
+            "`+ping` `+avatar` `+userinfo`\n"
+            "`+serverinfo` `+skelm`"
+        ),
         inline=False
     )
 
     embed.add_field(
         name="Moderation",
         value=(
-            "`+kick` `+ban` `+unban` `+timeout` `+untimeout`\n"
-            "`+warn` `+warnings` `+purge` `+slowmode` `+poll`"
+            "`+kick` `+ban` `+unban`\n"
+            "`+timeout` `+untimeout`\n"
+            "`+warn` `+warnings`\n"
+            "`+purge` `+slowmode` `+poll`"
         ),
         inline=False
     )
@@ -722,13 +952,17 @@ async def help(ctx):
     embed.add_field(
         name="Administration",
         value=(
-            "`+lock` `+unlock` `+addrole` `+removerole` `+nick`\n"
-            "`+logs` `+welcome` `+leave` `+antiinvite`"
+            "`+lock` `+unlock` `+addrole`\n"
+            "`+removerole` `+nick`\n"
+            "`+logs` `+welcome` `+leave`\n"
+            "`+antiinvite` `+say`"
         ),
         inline=False
     )
 
-    embed.set_footer(text="Skelm | All-in-One Discord Bot")
+    embed.set_footer(
+        text="SKELM | All-in-One Discord Bot"
+    )
 
     await ctx.send(embed=embed)
 
@@ -743,36 +977,108 @@ async def on_command_error(ctx, error):
     if isinstance(error, commands.CommandNotFound):
         return
 
+    if isinstance(error, commands.NotOwner):
+        return await ctx.send("This command is only for the bot owner.")
+
     if isinstance(error, commands.MissingPermissions):
-        return await ctx.send("You don't have permission to use this command.")
+        return await ctx.send(
+            "You don't have permission to use this command."
+        )
 
     if isinstance(error, commands.BotMissingPermissions):
-        return await ctx.send("Skelm is missing the required permissions.")
+        return await ctx.send(
+            "SKELM is missing the required permissions."
+        )
 
     if isinstance(error, commands.MissingRequiredArgument):
-        return await ctx.send("Missing argument. Check +help.")
+        return await ctx.send(
+            "Missing argument. Check +help."
+        )
 
     if isinstance(error, commands.MemberNotFound):
         return await ctx.send("Member not found.")
 
+    if isinstance(error, commands.UserNotFound):
+        return await ctx.send("User not found.")
+
     if isinstance(error, commands.RoleNotFound):
         return await ctx.send("Role not found.")
+
+    if isinstance(error, commands.ChannelNotFound):
+        return await ctx.send("Channel not found.")
 
     if isinstance(error, commands.BadArgument):
         return await ctx.send("Invalid argument.")
 
+    if isinstance(error, commands.NoPrivateMessage):
+        return await ctx.send("This command can only be used in a server.")
+
     if isinstance(error, commands.CommandInvokeError):
-        print(f"Command error: {error.original}")
-        return await ctx.send("An error occurred while executing this command.")
+        original = error.original
+        print(f"Command error: {original}")
+
+        if isinstance(original, discord.Forbidden):
+            return await ctx.send(
+                "SKELM does not have permission to do that."
+            )
+
+        if isinstance(original, discord.NotFound):
+            return await ctx.send(
+                "The requested Discord item could not be found."
+            )
+
+        return await ctx.send(
+            "An error occurred while executing this command."
+        )
 
     print(f"Error: {error}")
+
+
+# =========================
+# RENDER WEB SERVER
+# =========================
+
+app = Flask(__name__)
+
+
+@app.route("/")
+def home():
+    return "SKELM Bot is running!", 200
+
+
+@app.route("/health")
+def health():
+    return "OK", 200
+
+
+def run_web():
+    port = int(os.environ.get("PORT", 10000))
+
+    app.run(
+        host="0.0.0.0",
+        port=port,
+        threaded=True,
+        use_reloader=False
+    )
 
 
 # =========================
 # START
 # =========================
 
-if not TOKEN:
-    raise RuntimeError("DISCORD_TOKEN environment variable is missing.")
+if __name__ == "__main__":
 
-bot.run(TOKEN)
+    if not TOKEN:
+        raise RuntimeError(
+            "DISCORD_TOKEN environment variable is missing."
+        )
+
+    web_thread = threading.Thread(
+        target=run_web,
+        daemon=True
+    )
+
+    web_thread.start()
+
+    bot.run(TOKEN)
+
