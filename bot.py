@@ -284,6 +284,7 @@ async def on_member_remove(member):
 
 
 
+
 @bot.command(name="gw")
 @commands.has_permissions(administrator=True)
 async def gw(ctx, duration: str, winners: int, *, prize: str):
@@ -292,19 +293,26 @@ async def gw(ctx, duration: str, winners: int, *, prize: str):
     import asyncio
     import time
 
-    match = re.fullmatch(r"(\d+)(s|m|h|d)", duration.lower())
+    match = re.fullmatch(
+        r"(\d+)\s*(s|sec|m|min|h|hour|d|day)s?",
+        duration.lower()
+    )
 
     if not match or winners < 1:
-        return await ctx.send("Usage: `+gw 1h 2 Nitro`")
+        return await ctx.send(
+            "Usage: `+gw 1h 2 1000 Robux`"
+        )
 
-    seconds = int(match.group(1)) * {
-        "s": 1,
-        "m": 60,
-        "h": 3600,
-        "d": 86400
-    }[match.group(2)]
+    units = {
+        "s": 1, "sec": 1,
+        "m": 60, "min": 60,
+        "h": 3600, "hour": 3600,
+        "d": 86400, "day": 86400
+    }
 
+    seconds = int(match.group(1)) * units[match.group(2)]
     end_timestamp = int(time.time()) + seconds
+
     participants = set()
 
     class GWView(discord.ui.View):
@@ -316,8 +324,11 @@ async def gw(ctx, duration: str, winners: int, *, prize: str):
             emoji="🎉",
             style=discord.ButtonStyle.green
         )
-        async def join(self, interaction: discord.Interaction, button: discord.ui.Button):
-
+        async def join(
+            self,
+            interaction: discord.Interaction,
+            button: discord.ui.Button
+        ):
             await interaction.response.defer(ephemeral=True)
 
             if interaction.user.bot:
@@ -336,11 +347,7 @@ async def gw(ctx, duration: str, winners: int, *, prize: str):
             button.label = f"Participate ({len(participants)})"
 
             await interaction.message.edit(view=self)
-
-            await interaction.followup.send(
-                msg,
-                ephemeral=True
-            )
+            await interaction.followup.send(msg, ephemeral=True)
 
     view = GWView()
 
@@ -352,7 +359,7 @@ async def gw(ctx, duration: str, winners: int, *, prize: str):
             f"**Hosted by:** {ctx.author.mention}\n"
             f"**Participants:** 0\n"
             f"**Ends:** <t:{end_timestamp}:R>\n\n"
-            "Click the button below to participate!"
+            "Click below to participate!"
         ),
         color=discord.Color.blue()
     )
@@ -384,7 +391,8 @@ async def gw(ctx, duration: str, winners: int, *, prize: str):
         )
 
         await ctx.send(
-            f"🎉 Congratulations {mentions}! You won **{prize}**!"
+            f"🎉 Congratulations {mentions}! "
+            f"You won **{prize}**!"
         )
 
     else:
@@ -407,14 +415,17 @@ async def gwhelp(ctx):
     embed = discord.Embed(
         title="🎉 Giveaway Help",
         description=(
-            "`+gw 1h 2 Nitro`\n\n"
+            "**Usage:**\n"
+            "`+gw duration winners prize`\n\n"
+            "**Examples:**\n"
+            "`+gw 1h 2 1000 Robux`\n"
+            "`+gw 30min 1 Discord Nitro Basic`\n"
+            "`+gw 2d 3 Exclusive SKELM Role`\n\n"
             "**Time formats:**\n"
             "`s` = Seconds\n"
             "`m` = Minutes\n"
             "`h` = Hours\n"
-            "`d` = Days\n\n"
-            "**Example:**\n"
-            "`+gw 30m 1 Discord Nitro`"
+            "`d` = Days"
         ),
         color=discord.Color.blue()
     )
