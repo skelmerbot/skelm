@@ -309,33 +309,37 @@ async def gw(ctx, duration: str, winners: int, *, prize: str):
         def __init__(self):
             super().__init__(timeout=None)
 
-        @discord.ui.button(
-            label="Participate (0)",
-            emoji="🎉",
-            style=discord.ButtonStyle.primary
+
+@discord.ui.button(
+    label="Participate (0)",
+    emoji="🎉",
+    style=discord.ButtonStyle.primary
+)
+async def join(self, interaction: discord.Interaction, button: discord.ui.Button):
+
+    await interaction.response.defer(ephemeral=True)
+
+    if interaction.user.bot:
+        return await interaction.followup.send(
+            "Bots cannot participate!",
+            ephemeral=True
         )
-        async def join(self, interaction: discord.Interaction, button: discord.ui.Button):
-            if interaction.user.bot:
-                return await interaction.response.send_message(
-                    "Bots cannot participate!",
-                    ephemeral=True
-                )
 
-            if interaction.user.id in participants:
-                participants.remove(interaction.user.id)
-                msg = "You left the giveaway."
-            else:
-                participants.add(interaction.user.id)
-                msg = "You joined the giveaway!"
+    if interaction.user.id in participants:
+        participants.remove(interaction.user.id)
+        msg = "You left the giveaway."
+    else:
+        participants.add(interaction.user.id)
+        msg = "You joined the giveaway!"
 
-            button.label = f"Participate ({len(participants)})"
+    button.label = f"Participate ({len(participants)})"
 
-            await interaction.response.send_message(msg, ephemeral=True)
-            await interaction.message.edit(view=self)
+    await interaction.message.edit(view=self)
 
-    view = GWView()
+    await interaction.followup.send(msg, ephemeral=True)
 
     embed = discord.Embed(
+
         title="🎉 GIVEAWAY",
         description=(
             f"**Prize:** {prize}\n"
