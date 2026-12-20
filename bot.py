@@ -287,6 +287,63 @@ async def on_member_remove(member):
 async def on_member_ban(guild, user):
     await send_log(guild, f"{user} was banned.")
 
+@bot.command(name="gw")
+@commands.has_permissions(administrator=True)
+async def gw(ctx, duration: str, winners: int, *, prize: str):
+    import re
+    import random
+    import asyncio
+
+    match = re.fullmatch(r"(\d+)(s|m|h|d)", duration.lower())
+
+    if not match or winners < 1:
+        return await ctx.send("Usage: `+gw 1h 2 Nitro`")
+
+    seconds = int(match.group(1)) * {
+        "s": 1, "m": 60, "h": 3600, "d": 86400
+    }[match.group(2)]
+
+    participants = set()
+
+    class GWView(discord.ui.View):
+        @discord.ui.button(label="Participate (0)", emoji="🎉",
+                           style=discord.ButtonStyle.green)
+        async def join(self, interaction, button):
+            if interaction.user.id in participants:
+                participants.remove(interaction.user.id)
+                msg = "You left the giveaway."
+            else:
+                participants.add(interaction.user.id)
+                msg = "You joined the giveaway!"
+
+            button.label = f"Participate ({len(participants)})"
+            await interaction.response.send_message(msg, ephemeral=True)
+            await interaction.message.edit(view=self)
+
+    view = GWView()
+
+    embed = discord.Embed(
+        title="🎉 GIVEAWAY",
+        description=f"**Prize:** {prize}\n**Winners:** {winners}\n**Hosted by:** {ctx.author.mention}\n\nClick below to participate!",
+        color=discord.Color.gold()
+    )
+
+    message = await ctx.send(embed=embed, view=view)
+    await asyncio.sleep(seconds)
+
+    view.stop()
+    for item in view.children:
+        item.disabled = True
+
+    if participants:
+        selected = random.sample(list(participants), min(winners, len(participants)))
+        mentions = ", ".join(f"<@{uid}>" for uid in selected)
+        await ctx.send(f"🎉 Congratulations {mentions}! You won **{prize}**!")
+    else:
+        await ctx.send(f"Giveaway **{prize}** ended with no participants.")
+
+    await message.edit(view=view)
+
 
 # =========================
 # PUBLIC COMMANDS
