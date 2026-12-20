@@ -283,9 +283,6 @@ async def on_member_remove(member):
                 pass
 
 
-@bot.event
-async def on_member_ban(guild, user):
-    await send_log(guild, f"{user} was banned.")
 
 @bot.command(name="gw")
 @commands.has_permissions(administrator=True)
@@ -300,15 +297,30 @@ async def gw(ctx, duration: str, winners: int, *, prize: str):
         return await ctx.send("Usage: `+gw 1h 2 Nitro`")
 
     seconds = int(match.group(1)) * {
-        "s": 1, "m": 60, "h": 3600, "d": 86400
+        "s": 1,
+        "m": 60,
+        "h": 3600,
+        "d": 86400
     }[match.group(2)]
 
     participants = set()
 
     class GWView(discord.ui.View):
-        @discord.ui.button(label="Participate (0)", emoji="🎉",
-                           style=discord.ButtonStyle.green)
-        async def join(self, interaction, button):
+        def __init__(self):
+            super().__init__(timeout=None)
+
+        @discord.ui.button(
+            label="Participate (0)",
+            emoji="🎉",
+            style=discord.ButtonStyle.primary
+        )
+        async def join(self, interaction: discord.Interaction, button: discord.ui.Button):
+            if interaction.user.bot:
+                return await interaction.response.send_message(
+                    "Bots cannot participate!",
+                    ephemeral=True
+                )
+
             if interaction.user.id in participants:
                 participants.remove(interaction.user.id)
                 msg = "You left the giveaway."
@@ -317,6 +329,7 @@ async def gw(ctx, duration: str, winners: int, *, prize: str):
                 msg = "You joined the giveaway!"
 
             button.label = f"Participate ({len(participants)})"
+
             await interaction.response.send_message(msg, ephemeral=True)
             await interaction.message.edit(view=self)
 
@@ -324,25 +337,76 @@ async def gw(ctx, duration: str, winners: int, *, prize: str):
 
     embed = discord.Embed(
         title="🎉 GIVEAWAY",
-        description=f"**Prize:** {prize}\n**Winners:** {winners}\n**Hosted by:** {ctx.author.mention}\n\nClick below to participate!",
+        description=(
+            f"**Prize:** {prize}\n"
+            f"**Winners:** {winners}\n"
+            f"**Hosted by:** {ctx.author.mention}\n"
+            f"**Participants:** 0\n\n"
+            "Click the button below to enter!"
+        ),
         color=discord.Color.blue()
     )
 
+    embed.set_footer(text="SKELM • Giveaway")
+
     message = await ctx.send(embed=embed, view=view)
+
     await asyncio.sleep(seconds)
 
     view.stop()
+
     for item in view.children:
         item.disabled = True
 
     if participants:
-        selected = random.sample(list(participants), min(winners, len(participants)))
-        mentions = ", ".join(f"<@{uid}>" for uid in selected)
-        await ctx.send(f"🎉 Congratulations {mentions}! You won **{prize}**!")
-    else:
-        await ctx.send(f"Giveaway **{prize}** ended with no participants.")
+        selected = random.sample(
+            list(participants),
+            min(winners, len(participants))
+        )
 
-    await message.edit(view=view)
+        mentions = ", ".join(f"<@{uid}>" for uid in selected)
+
+        embed.title = "🎉 GIVEAWAY ENDED"
+        embed.description = (
+            f"**Prize:** {prize}\n"
+            f"**Winners:** {mentions}\n"
+            f"**Total participants:** {len(participants)}"
+        )
+
+        await ctx.send(
+            f"🎉 Congratulations {mentions}! You won **{prize}**!"
+        )
+
+    else:
+        embed.title = "🎉 GIVEAWAY ENDED"
+        embed.description = (
+            f"**Prize:** {prize}\n"
+            "**Winner:** Nobody\n"
+            "**Participants:** 0"
+        )
+
+        await ctx.send(f"No one entered the giveaway for **{prize}**.")
+
+    await message.edit(embed=embed, view=view)
+
+
+@bot.command(name="gwhelp")
+async def gwhelp(ctx):
+    embed = discord.Embed(
+        title="🎉 Giveaway Help",
+        description=(
+            "`+gw 1h 2 Nitro`\n\n"
+            "**Time formats:**\n"
+            "`s` = Seconds\n"
+            "`m` = Minutes\n"
+            "`h` = Hours\n"
+            "`d` = Days\n\n"
+            "**Example:** `+gw 30m 1 Discord Nitro`"
+        ),
+        color=discord.Color.blue()
+    )
+
+    await ctx.send(embed=embed)
 
 
 # =========================
