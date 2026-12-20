@@ -325,7 +325,7 @@ async def gw(ctx, duration: str, winners: int, *, prize: str):
     embed = discord.Embed(
         title="🎉 GIVEAWAY",
         description=f"**Prize:** {prize}\n**Winners:** {winners}\n**Hosted by:** {ctx.author.mention}\n\nClick below to participate!",
-        color=discord.Color.gold()
+        color=discord.Color.blue()
     )
 
     message = await ctx.send(embed=embed, view=view)
